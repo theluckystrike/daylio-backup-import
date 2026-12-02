@@ -110,3 +110,7 @@ After a successful check, Pro can work offline for up to 14 days. Sign out or a 
 ## Support
 
 Report a problem in the repository issues with the Obsidian version, the Daylio app version and the error text. Do not attach a private backup. Keep the original backup until you have checked the imported notes.
+
+## Offline editor tools
+
+Browse 489 offline zero-cloud Open VSX extensions for Cursor, Windsurf, VSCodium, Trae, and VS Code at [vscode.zovo.one/open-vsx](https://vscode.zovo.one/open-vsx/). Direct `.vsix` sideload builds live on [GitHub Releases](https://github.com/theluckystrike/awesome-offline-vscode-cursor-tools/releases/tag/vsix-mirror-2026-12).
