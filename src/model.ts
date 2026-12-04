@@ -5,6 +5,8 @@ export const DEFAULT_NAME_RULE = '{date} Daylio {id}';
 export const NAME_TOKENS = ['{date}', '{time}', '{id}', '{title}', '{mood}'];
 
 export function safeSegment(value: string, limit = 80): string {
+	if (typeof value !== 'string') return 'Untitled';
+	const maxBytes = typeof limit === 'number' && Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 80;
 	const normalized = Array.from(value.normalize('NFC')).map((c) => c.charCodeAt(0) < 32 ? '-' : c).join('').replace(/[\\/:*?"<>|[\]#^]/g, '-').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '');
 	// Count UTF-8 bytes so that a long title stays below a file name byte limit.
 	let s = '';
@@ -12,7 +14,7 @@ export function safeSegment(value: string, limit = 80): string {
 	const encoder = new TextEncoder();
 	for (const char of normalized) {
 		const size = encoder.encode(char).length;
-		if (length + size > limit) break;
+		if (length + size > maxBytes) break;
 		s += char; length += size;
 	}
 	s = s.replace(/[. ]+$/g, '');
@@ -57,7 +59,9 @@ export function photoPath(photo: Photo, folder: string): string {
 export interface DateFilter { from: string; to: string }
 export function validateFilter(filter: DateFilter): void {
 	for (const value of [filter.from, filter.to]) {
-		if (value && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`)))) throw new Error('Use dates in the format YYYY-MM-DD.');
+		if (!value) continue;
+		const parsed = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(`${value}T00:00:00Z`) : Number.NaN;
+		if (Number.isNaN(parsed) || new Date(parsed).toISOString().slice(0, 10) !== value) throw new Error('Use dates in the format YYYY-MM-DD.');
 	}
 	if (filter.from && filter.to && filter.from > filter.to) throw new Error('The start date is after the end date.');
 }
@@ -66,6 +70,7 @@ export function inFilter(date: string, filter: DateFilter): boolean {
 }
 
 export function cleanHtml(text: string): string {
+	if (typeof text !== 'string' || !text) return '';
 	const allowed = new Set('p div span strong b em i u s del br hr h1 h2 h3 h4 h5 h6 ul ol li blockquote pre code a'.split(' '));
 	const clean = text.replace(/<(script|style|iframe|object|video|audio)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
 	return clean.replace(/<(\/?)([a-z][a-z0-9-]*)\b[^>]*>/gi, (tag: string, closing: string, raw: string) => {
@@ -82,7 +87,8 @@ export function cleanHtml(text: string): string {
 
 /** Convert the note HTML with htmlToMarkdown. Plain text stays unchanged. Resource tags are removed. */
 export function entryBody(text: string): string {
-	if (!/<\/?[a-z][a-z0-9-]*(?=[\s/>])[^>]*>/i.test(text)) return text.replace(/!\[[^\]]*\]\([^\n]*?\)/g, '').trim();
+	if (typeof text !== 'string' || !text) return '';
+	if (!/<\/?[a-z][a-z0-9-]*(?=[\s/>])[^>]*>/i.test(text)) return text.replace(/\r\n?/g, '\n').replace(/!\[[^\]]*\]\([^\n]*?\)/g, '').trim();
 	const html = cleanHtml(text);
 	const blocks = /<(?:p|div|br|hr|h[1-6]|ul|ol|li|blockquote|pre)>/i.test(html);
 	const doc = new DOMParser().parseFromString(blocks ? html : html.replace(/\r?\n/g, '<br>'), 'text/html');
@@ -119,12 +125,14 @@ export function dailyLine(entry: Entry, notePath: string): string {
 
 /** Add lines under the named heading. Lines with a block ID that the text has already are skipped. */
 export function mergeSection(text: string, heading: string, lines: string[]): { text: string; added: number } {
+	const normalizedText = (typeof text === 'string' ? text : '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+	if (!Array.isArray(lines) || !lines.length) return { text: normalizedText, added: 0 };
 	const fresh = lines.filter((line) => {
 		const id = /\^(daylio-\d+)$/.exec(line)?.[1];
-		return !id || !new RegExp(`\\^${id}(?:\\s|$)`, 'm').test(text);
+		return !id || !new RegExp(`\\^${id}(?:\\s|$)`, 'm').test(normalizedText);
 	});
-	if (!fresh.length) return { text, added: 0 };
-	const rows = text.split('\n');
+	if (!fresh.length) return { text: normalizedText, added: 0 };
+	const rows = normalizedText.split('\n');
 	// A heading line in the frontmatter or in a code block is not a heading.
 	const prose: boolean[] = [];
 	let fence = '';
@@ -138,7 +146,7 @@ export function mergeSection(text: string, heading: string, lines: string[]): { 
 	});
 	const start = rows.findIndex((row, i) => prose[i] && /^#{1,6} /.test(row) && row.replace(/^#{1,6} /, '').trim() === heading);
 	if (start < 0) {
-		const base = text.replace(/\s+$/, '');
+		const base = normalizedText.replace(/\s+$/, '');
 		return { text: `${base ? `${base}\n\n` : ''}## ${heading}\n\n${fresh.join('\n')}\n`, added: fresh.length };
 	}
 	const level = (/^#+/.exec(rows[start] ?? '')?.[0] ?? '#').length;

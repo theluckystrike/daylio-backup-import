@@ -65,9 +65,10 @@ function blockedParent(vault: Vault, path: string): string {
 /** Source IDs of notes in the target folder, from the daylio_id property. */
 export async function findExisting(vault: Vault, folder: string): Promise<Map<number, string>> {
 	const result = new Map<number, string>();
+	const prefix = `${normalizePath(folder)}/`;
 	for (const file of vault.getMarkdownFiles()) {
-		if (!file.path.startsWith(`${folder}/`)) continue;
-		const text = await vault.cachedRead(file);
+		if (!normalizePath(file.path).startsWith(prefix)) continue;
+		const text = (await vault.cachedRead(file)).replace(/^\uFEFF/, '');
 		const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
 		if (!match) continue;
 		let props: unknown;

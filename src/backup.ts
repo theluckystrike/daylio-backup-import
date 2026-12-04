@@ -50,15 +50,21 @@ export function safeMemberName(name: string): boolean {
 
 /** Check the member list and the declared sizes. Returns an error text or an empty string. */
 export function checkArchive(compressed: number, names: string[], sizes: number[]): string {
+	if (!Number.isFinite(compressed) || compressed < 0) return 'The backup size is not valid.';
 	if (compressed > MAX_COMPRESSED) return 'The backup exceeds the 20 MiB compressed size limit.';
+	if (!Array.isArray(names) || !Array.isArray(sizes) || names.length !== sizes.length) return 'The backup archive index is not valid.';
 	if (names.length > MAX_MEMBERS) return 'The backup has too many archive members.';
 	const seen = new Set<string>();
 	for (const name of names) {
-		if (!safeMemberName(name)) return `The backup has an unsafe archive path: ${name.slice(0, 120)}`;
+		if (typeof name !== 'string' || !safeMemberName(name)) return `The backup has an unsafe archive path: ${String(name ?? '').slice(0, 120)}`;
 		if (seen.has(name)) return `The backup has a duplicate archive name: ${name.slice(0, 120)}`;
 		seen.add(name);
 	}
-	const total = sizes.reduce((sum, size) => sum + size, 0);
+	let total = 0;
+	for (const size of sizes) {
+		if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) return 'The backup declares an invalid member size.';
+		total += size;
+	}
 	if (total > MAX_EXPANDED) return 'The backup declares more than the 100 MiB expanded size limit.';
 	return '';
 }
@@ -107,6 +113,7 @@ function crc32(bytes: Uint8Array): number {
 
 /** Local wall time from the UTC milliseconds and the offset in milliseconds. */
 export function localTime(datetime: number, offsetMs: number): { date: string; time: string; local: string; offset: string } {
+	if (!Number.isFinite(datetime) || !Number.isFinite(offsetMs)) throw new Error('The date is not valid.');
 	const shifted = new Date(datetime + offsetMs);
 	if (!Number.isFinite(shifted.getTime())) throw new Error('The date is not valid.');
 	const iso = shifted.toISOString();
@@ -136,8 +143,9 @@ function text(value: unknown): string {
 
 /** Read the decoded version 15 JSON payload. No payload field is used as code or as a DOM element. */
 export function parsePayload(json: string): Journal {
+	const cleanJson = typeof json === 'string' ? json.replace(/^\uFEFF/, '') : '';
 	let raw: unknown;
-	try { raw = JSON.parse(json); } catch { throw new Error('The backup payload is not valid JSON.'); }
+	try { raw = JSON.parse(cleanJson); } catch { throw new Error('The backup payload is not valid JSON.'); }
 	const root = record(raw, 'The backup payload');
 	if (root.version !== SCHEMA_VERSION) throw new Error(`Unsupported Daylio schema version ${root.version === undefined ? '(missing)' : JSON.stringify(root.version).slice(0, 20)}. This plugin reads version 15 only.`);
 	const warnings: string[] = [];
@@ -204,15 +212,17 @@ export function inspectPayload(json: string): Journal | { error: string } {
 
 /** Decode the base64 payload with atob and TextDecoder. Node Buffer is not used. */
 export function decodePayload(data: Uint8Array): string {
+	if (!data || !(data instanceof Uint8Array) || data.length === 0) throw new Error('The backup payload is not valid base64.');
 	let binary: string;
 	try { binary = atob(strFromU8(data, true).replace(/\s+/g, '')); } catch { throw new Error('The backup payload is not valid base64.'); }
 	const bytes = new Uint8Array(binary.length);
 	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-	try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { throw new Error('The backup payload is not valid UTF-8.'); }
+	try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''); } catch { throw new Error('The backup payload is not valid UTF-8.'); }
 }
 
 /** File type from the first bytes. Returns an empty string for a type the plugin does not copy. */
 export function imageExtension(bytes: Uint8Array): string {
+	if (!bytes || bytes.length < 4) return '';
 	const b = (i: number) => bytes[i] ?? -1;
 	if (b(0) === 0xff && b(1) === 0xd8 && b(2) === 0xff) return 'jpg';
 	if (b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4e && b(3) === 0x47) return 'png';
@@ -225,6 +235,7 @@ export function imageExtension(bytes: Uint8Array): string {
 
 /** Validate the complete archive, then read the payload and the referenced photos. The vault is not touched. */
 export function readBackup(bytes: Uint8Array): Backup {
+	if (!bytes || !(bytes instanceof Uint8Array)) throw new Error('The file is not a ZIP archive. Select a .daylio backup.');
 	if (bytes.length > MAX_COMPRESSED) throw new Error('The backup exceeds the 20 MiB compressed size limit.');
 	const index = members(bytes);
 	const problem = checkArchive(bytes.length, index.map((m) => m.name), index.map((m) => m.size));

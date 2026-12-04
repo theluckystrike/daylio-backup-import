@@ -24,11 +24,14 @@ export default class DaylioBackupImportPlugin extends Plugin {
 	private tab: DaylioBackupImportSettingTab | null = null;
 	private modals = new Set<ImportModal>();
 	private importing = false;
+	private unloaded = false;
 
 	async onload(): Promise<void> {
+		this.unloaded = false;
 		// First: "What's new" reads its state before the settings load (packages/hello). It does not wait.
 		setupHello(this, WHATS_NEW);
 		await this.loadSettings();
+		if (this.unloaded) return;
 		const pro = createGitHubSponsors(this.app, this.manifest.id, SPONSORS, this);
 		pro.init();
 		this.pro = pro;
@@ -38,19 +41,24 @@ export default class DaylioBackupImportPlugin extends Plugin {
 		this.register(pro.onChange(() => { this.tab?.update(); for (const modal of this.modals) modal.updatePro(); }));
 		this.addCommand({ id: 'import-backup', name: TEXT.title, callback: () => { this.openImport(); } });
 		this.app.workspace.onLayoutReady(() => {
+			if (this.unloaded) return;
 			void pro.refresh();
 			this.registerInterval(window.setInterval(() => void pro.refresh(), 6 * 60 * 60 * 1000));
 		});
 	}
 	onunload(): void {
+		this.unloaded = true;
 		this.closeImportWindows();
+		this.pro = null;
+		this.tab = null;
 		resetPro();
 	}
 	closeImportWindows(): void {
 		for (const modal of this.modals) modal.close();
 		this.modals.clear();
 	}
-	openImport(backup?: Backup): ImportModal {
+	openImport(backup?: Backup): ImportModal | null {
+		if (this.unloaded) return null;
 		this.closeImportWindows();
 		const modal = new ImportModal(this, backup);
 		this.modals.add(modal);
@@ -72,10 +80,12 @@ export default class DaylioBackupImportPlugin extends Plugin {
 		};
 	}
 	async prepare(backup: Backup, options: ImportOptions = this.options()): Promise<ImportPlan> {
+		if (this.unloaded) throw new Error('The plugin is unloaded.');
 		if (usesPro(options) && !isPro()) throw new Error(proText(NEED_PRO));
 		return prepareImport(this.app.vault, backup, options);
 	}
 	async importPlan(plan: ImportPlan, token?: CancelToken): Promise<ImportResult> {
+		if (this.unloaded) throw new Error('The plugin is unloaded.');
 		if (this.importing) throw new Error('An import is in progress.');
 		// Check Pro again at write time. Pro can turn off after the preview.
 		if (usesPro(plan.options) && !isPro()) throw new Error(proText(NEED_PRO));
@@ -84,12 +94,13 @@ export default class DaylioBackupImportPlugin extends Plugin {
 	}
 	/** Save the date filter, file name rule and daily note section. Pro only. */
 	async saveRules(rules: Pick<DaylioBackupImportSettings, 'useRules' | 'nameRule' | 'filter' | 'dailyMerge' | 'dailyFolder' | 'dailyHeading'>): Promise<boolean> {
+		if (this.unloaded) return false;
 		if (!isPro()) { proNotice(NEED_PRO); return false; }
 		validateOptions({ folder: this.settings.folder, nameRule: rules.nameRule, filter: rules.filter, daily: { folder: rules.dailyFolder, heading: rules.dailyHeading } });
 		this.settings = normalizeSettings({ ...this.settings, ...rules, filter: { ...rules.filter } });
 		await this.saveSettings();
 		return true;
 	}
-	async loadSettings(): Promise<void> { this.settings = normalizeSettings(await this.loadData()); }
-	async saveSettings(): Promise<void> { await this.saveData(this.settings); }
+	async loadSettings(): Promise<void> { if (this.unloaded) return; this.settings = normalizeSettings(await this.loadData()); }
+	async saveSettings(): Promise<void> { if (this.unloaded) return; await this.saveData(this.settings); }
 }
